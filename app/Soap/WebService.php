@@ -26,6 +26,8 @@ class WebService
 
     public function handler($params)
     {
+        // Una instancia puede atender más de una llamada en el mismo proceso.
+        $this->respuesta = ['status' => 'ERROR', 'message' => 'Parámetros Incorrectos', 'data' => null];
         $received = json_decode($params, true);
         //VALIDACIONES
         if (! is_array($received) || count($received) < 2) {
@@ -60,7 +62,7 @@ class WebService
         } elseif ($received['action'] == 'get_localidades') {
             return $this->getLocalidades();
         } elseif ($received['action'] == 'cargar_respuestas') {
-            if (empty($received['data'])) {
+            if (empty($received['data']) || !is_array($received['data'])) {
                 $this->respuesta['message'] = 'No se recibieron los datos para la carga.';
 
                 return $this->respuesta;
@@ -200,7 +202,7 @@ class WebService
 
         //VALIDACIONES
         //Verifica el total de los campos obligatorios
-        if (count($data) < count($camposCabecera)) {
+        if (count($data) - (int) array_key_exists('area', $data) < count($camposCabecera)) {
             $this->respuesta['message'] = 'No se han recibido los campos obligatorios del accidente!!';
 
             return $this->respuesta;
@@ -209,7 +211,13 @@ class WebService
         //Verifica que los campos recibidos tengan el nombre y tipo correctos
         foreach ($data as $key => $value) {
             //Valida todos los campos
-            if (in_array($key, $textos)) {
+            if ($key === 'area') {
+                if (!is_string($value) || !array_key_exists($value, config('formulario_accidente.areas'))) {
+                    $this->respuesta['message'] = 'El campo area debe ser urbana, rural o se_desconoce.';
+
+                    return $this->respuesta;
+                }
+            } elseif (in_array($key, $textos)) {
                 if (empty($value)) {
                     $this->respuesta['message'] = 'El campo '.$key.' no puede estar vacio.';
 
@@ -247,6 +255,12 @@ class WebService
             return $this->respuesta;
         }
 
+        $errores = app(\App\Services\ValidarCargaExterna::class)->cabecera($data);
+        if ($errores) {
+            $this->respuesta['message'] = implode(' ', $errores);
+            return $this->respuesta;
+        }
+
         //Crea el nuevo accidente
         //$accidente = with(new Accidente)->newInstance($data,true);
         $accidente = new Accidente($data);
@@ -275,7 +289,7 @@ class WebService
             $preguntasIds = [];
             foreach ($respuestas as $r) {
                 //Valida que se encuentren todos los campos
-                if (! isset($r['pregunta_id']) || ! isset($r['respuesta'])) {
+                if (!is_array($r) || !isset($r['pregunta_id'], $r['respuesta'], $r['agrupador'])) {
                     $this->respuesta['message'] = 'No se han recibido los campos obligatorios para la respuesta.';
                     DB::rollBack();
 
@@ -299,6 +313,13 @@ class WebService
                     DB::rollBack();
                     return $this->respuesta;
                 }
+            }
+
+            $errores = app(\App\Services\ValidarCargaExterna::class)->validar($respuestas, $user->sede->institucion, 'respuesta');
+            if ($errores) {
+                $this->respuesta['message'] = implode(' ', $errores);
+                DB::rollBack();
+                return $this->respuesta;
             }
 
             // Guardar respuestas
@@ -348,9 +369,16 @@ class WebService
 
                 $nuevaRespuesta->save();
             }
+            app(\App\Services\ContadoresAccidente::class)->actualizar($accidente->id);
         } catch (QueryException $e) {
             $this->respuesta['message'] = 'No se pudo guardar el Accidente: '.$e->getMessage();
             DB::rollBack();
+
+            return $this->respuesta;
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            report($e);
+            $this->respuesta['message'] = 'No se pudo guardar el Accidente.';
 
             return $this->respuesta;
         }

@@ -12,8 +12,6 @@
                     <a href="{{ route('cargar-respuestas') }}" class="btn btn-primary"><i class="fa fa-fw fa-plus"></i> Agregar Accidente</a>
                     @endif
                     <a href="{{ route('accidentes.bajar-formulario-unico') }}" class="btn btn-inverse"><i class="fa fa-fw fa-file-pdf-o"></i> Formulario Único en Blanco</a>
-                    <a href="{{ route('accidentes.bajar-anexo-vehiculos') }}" class="btn btn-inverse"><i class="fa fa-fw fa-file-pdf-o"></i> Bajar Anexo Vehículos</a>
-                    <a href="{{ route('accidentes.bajar-anexo-personas') }}" class="btn btn-inverse"><i class="fa fa-fw fa-file-pdf-o"></i> Bajar Anexo Personas</a>
                 </div>
             </div>
         </div>

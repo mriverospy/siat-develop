@@ -34,6 +34,8 @@ Route::middleware('auth')->group(function () {
     Route::patch('mi-perfil', [UsuariosController::class, 'profileUpdate'])->name('user.profile.update');
 
     Route::middleware('password-check')->group(function () {
+        Route::get('microdatos', [\App\Http\Controllers\MicrodatosController::class, 'index'])->name('microdatos.index');
+        Route::post('microdatos', [\App\Http\Controllers\MicrodatosController::class, 'descargar'])->name('microdatos.descargar');
         Route::get('/', [WelcomeController::class, 'index']);
         Route::get('/home', [HomeController::class, 'index']);
 

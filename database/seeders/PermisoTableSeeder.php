@@ -47,6 +47,7 @@ class PermisoTableSeeder extends Seeder
             ['name' => 'accidentes',                'display_name' => 'Accidentes',             'permisos' => array_merge($all, $accidente_specific)],
             ['name' => 'respuestas',                'display_name' => 'Respuestas',             'permisos' => $all],
             ['name' => 'api_soap',                  'display_name' => 'Api Soap',               'permisos' => [['name' => 'view', 'display_name' => 'Ver'], ['name' => 'edit', 'display_name' => 'Editar']]],
+            ['name' => 'microdatos',                'display_name' => 'Microdatos',             'permisos' => [['name' => 'export', 'display_name' => 'Descargar']]],
             ['name' => 'auditoria',                 'display_name' => 'Auditoría',              'permisos' => [['name' => 'list', 'display_name' => 'Listar']]],
             ['name' => 'reportes',                  'display_name' => 'Reportes',               'permisos' => array_merge($all, [['name' => 'show', 'display_name' => 'Ejecutar']])],
         ];
@@ -58,6 +59,7 @@ class PermisoTableSeeder extends Seeder
     {
         return [
             'administrador' => [
+                'microdatos-export',
                 'accidentes-create',
                 'accidentes-edit',
                 'accidentes-import',

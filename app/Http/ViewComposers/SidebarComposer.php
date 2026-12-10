@@ -88,27 +88,15 @@ class SidebarComposer
             'icon_classes' => 'fa fa-fw fa-file-pdf-o',
         ];
 
-        // Formulario Anexo Vehículos
-        $subItems[] = [
-            'title' => 'Bajar Anexo Vehículos',
-            'url' => url('accidentes/bajar-anexo-vehiculos'),
-            'route' => null,
-            'container_classes' => null,
-            'anchor_classes' => null,
-            'icon_classes' => 'fa fa-fw fa-file-pdf-o',
-        ];
-
-        // Formulario Anexo Personas
-        $subItems[] = [
-            'title' => 'Bajar Anexo Personas',
-            'url' => url('accidentes/bajar-anexo-personas'),
-            'route' => null,
-            'container_classes' => null,
-            'anchor_classes' => null,
-            'icon_classes' => 'fa fa-fw fa-file-pdf-o',
-        ];
-
         // Importar Datos
+        if (Auth::user()->ability('sysadmin', 'microdatos-export')) {
+            $subItems[] = [
+                'title' => 'Descargar microdatos', 'url' => route('microdatos.index'),
+                'route' => null, 'container_classes' => null, 'anchor_classes' => null,
+                'icon_classes' => 'fa fa-fw fa-download',
+            ];
+        }
+
         if (Auth::user()->ability('sysadmin', 'accidentes-import')) {
             $subItems[] = [
                 'title' => 'Importar Datos',
@@ -494,16 +482,6 @@ $subItems[] = [
     'container_classes' => null,
     'anchor_classes' => null,
     'icon_classes' => 'fa fa-book',
-];
-
-// Manual de uso del sistema
-$subItems[] = [
-    'title' => 'Manual de uso del sistema',
-    'url' => route('download.pdf'),
-    'route' => null,
-    'container_classes' => null,
-    'anchor_classes' => null,
-    'icon_classes' => 'fa fa-fw fa-file-pdf-o',
 ];
 
 $mainMenu[] = [

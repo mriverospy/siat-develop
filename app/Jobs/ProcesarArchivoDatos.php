@@ -53,6 +53,7 @@ class ProcesarArchivoDatos extends Job implements ShouldQueue
             'caratula' => 'required',
             'fecha_accidente' => 'required|date_format:Y-m-d H:i:s',
             'localidad_id' => 'required|exists:localidades,id',
+            'area' => ['sometimes', 'required', \Illuminate\Validation\Rule::in(array_keys(config('formulario_accidente.areas')))],
             'heridos' => 'integer',
             'fallecidos' => 'integer',
             'ilesos' => 'integer',
@@ -73,6 +74,9 @@ class ProcesarArchivoDatos extends Job implements ShouldQueue
             ];
         }
 
+        $errores = app(\App\Services\ValidarCargaExterna::class)->cabecera($accidente);
+        if ($errores) return ['estado' => false, 'errores' => $errores];
+
         // Validar respuestas
         $preguntaIds = [];
         foreach ($respuestas as $respuesta) {
@@ -90,30 +94,14 @@ class ProcesarArchivoDatos extends Job implements ShouldQueue
         if (is_array($respuestas) and count($respuestas) > 0) {
             foreach ($respuestas as $respuesta) {
                 $opciones = [];
+                $prefijo = isset($respuesta['fila']) ? 'Fila '.$respuesta['fila'].': ' : '';
 
                 $modelo = $preguntasCollection->firstWhere('id', $respuesta['pregunta_id']);
                 if (!$modelo || \App\Services\Bloque24Horas::esPregunta($modelo) || !is_scalar($respuesta['valor']) || !$modelo->permiteRespuesta($respuesta['valor'])) {
-                    $errores[] = 'Pregunta u opción inactiva o no permitida: '.$respuesta['pregunta_id'];
+                    $errores[] = $prefijo.'Pregunta u opción inactiva o no permitida: '.$respuesta['pregunta_id'];
                     continue;
                 }
                 $pregunta = $preguntas[$respuesta['pregunta_id']];
-
-                // Validar preguntas tipo radio y check
-                if (in_array($pregunta['tipo'], ['radio', 'check'])) {
-                    // Sólo validamos si no puede ingresar un valor distinto en "otro"
-                    // si puede, se deja abierto
-                    if ((int) $pregunta['mostrar_otro'] != 1) {
-                        $opciones = explode('|', $pregunta['opciones']);
-
-                        $respuestaValor = trim($respuesta['valor']);
-
-                        if ($respuestaValor != '') {
-                            if (! in_array($respuestaValor, $opciones)) {
-                                $errores[] = $pregunta['pregunta'].' sólo puede contener uno de los siguientes valores: '.implode(', ', $opciones).'. Valor proveído: '.$respuestaValor;
-                            }
-                        }
-                    }
-                }
 
                 // Validar preguntas tipo número
                 if (in_array($pregunta['tipo'], ['number'])) {
@@ -121,7 +109,7 @@ class ProcesarArchivoDatos extends Job implements ShouldQueue
 
                     if ($respuestaValor != '') {
                         if (! is_numeric($respuestaValor)) {
-                            $errores[] = $pregunta['pregunta'].' sólo puede contener un valor numérico. Valor proveído: '.$respuestaValor;
+                            $errores[] = $prefijo.$pregunta['pregunta'].' sólo puede contener un valor numérico. Valor proveído: '.$respuestaValor;
                         }
                     }
                 }
@@ -132,8 +120,8 @@ class ProcesarArchivoDatos extends Job implements ShouldQueue
                     if ($respuestaValor != '') {
                         $formattedDate = DateTime::createFromFormat('Y-m-d', $respuestaValor);
                         $valid = DateTime::getLastErrors();
-                        if ($valid['warning_count'] != 0 or $valid['error_count'] != 0) {
-                            $errores[] = $pregunta['pregunta'].' sólo puede contener una fecha válida. Valor proveído: '.$respuestaValor;
+                        if (!$formattedDate || $formattedDate->format('Y-m-d') !== $respuestaValor || ($valid && ($valid['warning_count'] != 0 || $valid['error_count'] != 0))) {
+                            $errores[] = $prefijo.$pregunta['pregunta'].' sólo puede contener una fecha válida. Valor proveído: '.$respuestaValor;
                         }
                     }
                 }
@@ -146,6 +134,9 @@ class ProcesarArchivoDatos extends Job implements ShouldQueue
                 'errores' => $errores,
             ];
         }
+
+        $errores = app(\App\Services\ValidarCargaExterna::class)->validar($respuestas, $this->jobPayload['user']->sede->institucion, 'valor');
+        if ($errores) return ['estado' => false, 'errores' => $errores];
 
         // Guardar Accidente
         try {
@@ -207,6 +198,7 @@ class ProcesarArchivoDatos extends Job implements ShouldQueue
             }
         }
 
+        app(\App\Services\ContadoresAccidente::class)->actualizar($accidente->id);
         return [
             'estado' => (count($errores) == 0),
             'errores' => $errores,
@@ -239,6 +231,7 @@ class ProcesarArchivoDatos extends Job implements ShouldQueue
             'lugar',
             'altura',
             'tipo_camino',
+            'area',
             'localidad_id',
             'codigo_postal',
             'gps_latitud',
@@ -263,6 +256,7 @@ class ProcesarArchivoDatos extends Job implements ShouldQueue
             // Iterar sobre CSV
             $errores = [];
             $accidente = $respuestas = [];
+            $filaAccidente = 1;
             foreach ($reader as $index => $row) {
                 // si fila no es array, ignorar
                 if (! is_array($row)) {
@@ -278,7 +272,7 @@ class ProcesarArchivoDatos extends Job implements ShouldQueue
                 if ($index == 0 and $row[0] != 'caratula') {
                     DB::rollBack();
                     $errores = [
-                        'El archivo de datos debe iniciar con el campo "caratula". El valor encontrado es: '.htmlspecialchars(utf8_decode($row[0])),
+                        'Fila '.($index + 1).': El archivo de datos debe iniciar con el campo "caratula". El valor encontrado es: '.htmlspecialchars(utf8_decode($row[0])),
                     ];
                     Notificacion::create([
                         'usuario_id' => $this->jobPayload['user']->id,
@@ -299,9 +293,10 @@ class ProcesarArchivoDatos extends Job implements ShouldQueue
                     $accidente['institucion_id'] = $this->jobPayload['user']->sede->institucion->id;
                     $resultado = $this->insertarAccidente($accidente, $respuestas);
                     if ($resultado['estado'] == false) {
-                        $errores = array_merge($errores, $resultado['errores']);
+                        foreach ($resultado['errores'] as $error) $errores[] = "Accidente iniciado en fila $filaAccidente: $error";
                     }
                     $accidente = $respuestas = [];
+                    $filaAccidente = $index + 1;
                 }
 
                 // Chequea si primera columna es una columna de cabecera
@@ -312,7 +307,7 @@ class ProcesarArchivoDatos extends Job implements ShouldQueue
                 elseif (is_numeric($row[0]) == false) {
                     DB::rollBack();
                     $errores = [
-                        'Existe un registro con el nombre de campo que no forma parte de los valores de cabecera. Valor encontrado: '.(string) $row[0].' - Valores válidos: '.implode(', ', $accidenteCabecera),
+                        'Fila '.($index + 1).': Existe un registro con el nombre de campo que no forma parte de los valores de cabecera. Valor encontrado: '.(string) $row[0].' - Valores válidos: '.implode(', ', $accidenteCabecera),
                     ];
 
                     Notificacion::create([
@@ -330,7 +325,7 @@ class ProcesarArchivoDatos extends Job implements ShouldQueue
                         DB::rollBack();
 
                         $errores = [
-                            'El registro que inicia con la pregunta id '.(string) $row[0].' no tiene un agrupador definido. Valores encontrados: '.implode(', ', $row),
+                            'Fila '.($index + 1).': El registro que inicia con la pregunta id '.(string) $row[0].' no tiene un agrupador definido. Valores encontrados: '.implode(', ', $row),
                         ];
 
                         Notificacion::create([
@@ -348,7 +343,7 @@ class ProcesarArchivoDatos extends Job implements ShouldQueue
                         DB::rollBack();
 
                         $errores = [
-                            'El registro que inicia con la pregunta id '.(string) $row[0].' no tiene un agrupador definido. Valores encontrados: '.implode(', ', $row),
+                            'Fila '.($index + 1).': El registro que inicia con la pregunta id '.(string) $row[0].' no tiene un agrupador definido. Valores encontrados: '.implode(', ', $row),
                         ];
 
                         Notificacion::create([
@@ -365,20 +360,21 @@ class ProcesarArchivoDatos extends Job implements ShouldQueue
                             'pregunta_id' => $row[0],
                             'valor' => $row[1],
                             'agrupador' => $row[2],
+                            'fila' => $index + 1,
                         ];
                     }
                 }
             }
 
             // Para procesar último accidente en el csv
-            if (count($accidente) > 0 and count($respuestas) > 0) {
+            if (count($accidente) > 0) {
                 $accidente['estado_id'] = 1;
                 $accidente['usuario_id'] = $this->jobPayload['user']->id;
                 $accidente['sede_id'] = $this->jobPayload['user']->sede->id;
                 $accidente['institucion_id'] = $this->jobPayload['user']->sede->institucion->id;
                 $resultado = $this->insertarAccidente($accidente, $respuestas);
                 if ($resultado['estado'] == false) {
-                    $errores = array_merge($errores, $resultado['errores']);
+                    foreach ($resultado['errores'] as $error) $errores[] = "Accidente iniciado en fila $filaAccidente: $error";
                 }
             }
 

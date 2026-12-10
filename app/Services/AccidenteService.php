@@ -99,10 +99,12 @@ class AccidenteService
             // Actualizar campos del accidente
             Accidente::whereKey($accidenteId)->lockForUpdate()->firstOrFail()->fill($accidente)->save();
 
+            $cambioGravedad = false;
             // iterar sobre todas las ediciones
             if($ediciones != null){
                 foreach ($ediciones as $edicion) {
                     $pregunta = Pregunta::with('detalles')->find($edicion['preguntaId']);
+                    if ($pregunta && $pregunta->codigo === 'P_6') $cambioGravedad = true;
                     if (Bloque24Horas::esPregunta($pregunta)) {
                         throw ValidationException::withMessages(['respuestas' => 'Modifique estos datos desde el Bloque 24 horas.']);
                     }
@@ -213,6 +215,9 @@ class AccidenteService
             }
             $errores = app(ConsistenciaOcupantes::class)->validarAccidente($accidenteId);
             if ($errores) throw ValidationException::withMessages(['ocupantes' => array_column($errores, 'mensaje')]);
+            if ($cambioGravedad) {
+                app(ContadoresAccidente::class)->actualizar($accidenteId);
+            }
         });
 
         return [

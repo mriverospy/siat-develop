@@ -1008,35 +1008,11 @@ class AccidentesController extends Controller
                                 break;
                         }
 
-                        // procesar estado
-                        if ((int)$preguntaId === 134) {
-                            switch ($res['respuesta_texto']) {
-                                case 'Fallecido (murió de inmediato o en las 24 horas siguientes)':
-                                    $accidente->increment('participantes_siniestro', 1);
-                                    $accidente->increment('fallecidos', 1);
-                                    break;
-
-                                case 'Lesionado hospitalizado (al menos 24 horas)':
-                                case 'Lesionado no hospitalizado (menos de 24 horas)':
-                                    $accidente->increment('participantes_siniestro', 1);
-                                    $accidente->increment('heridos', 1);
-                                    break;
-
-                                case 'Ileso (no sufrió ningún traumatismo)':
-                                    $accidente->increment('participantes_siniestro', 1);
-                                    $accidente->increment('ilesos', 1);
-                                    break;
-
-                                default:
-                                    $accidente->increment('participantes_siniestro', 1);
-                                    // code...
-                                    break;
-                            }
-                        }
                     }
                 }
             }
 
+            app(\App\Services\ContadoresAccidente::class)->actualizar($accidente->id);
             return $accidente;
         });
 
@@ -1371,6 +1347,7 @@ class AccidentesController extends Controller
 
                 $errores = app(\App\Services\ConsistenciaOcupantes::class)->validarAccidente($accidenteId);
                 if ($errores) throw \Illuminate\Validation\ValidationException::withMessages(['ocupantes' => array_column($errores, 'mensaje')]);
+                if ($pregunta->codigo === 'P_6') app(\App\Services\ContadoresAccidente::class)->actualizar($accidenteId);
             });
         } catch (\Illuminate\Validation\ValidationException $e) {
             $mensajes = $e->validator->errors()->all();
@@ -1532,19 +1509,9 @@ class AccidentesController extends Controller
                 }
             }
         }
-        $cabecera = array_intersect_key($request->get('accidente'), array_flip(['caratula', 'expediente_judicial', 'sumario_policial', 'otro', 'dependencia', 'fecha_accidente', 'lugar', 'altura', 'tipo_camino', 'area', 'localidad_id', 'codigo_postal', 'gps_latitud', 'gps_longitud', 'heridos', 'fallecidos', 'ilesos', 'participantes_siniestro']));
+        $cabecera = array_intersect_key($request->get('accidente'), array_flip(['caratula', 'expediente_judicial', 'sumario_policial', 'otro', 'dependencia', 'fecha_accidente', 'lugar', 'altura', 'tipo_camino', 'area', 'localidad_id', 'codigo_postal', 'gps_latitud', 'gps_longitud']));
         foreach (['lugar', 'tipo_camino', 'area'] as $campo) {
             if (array_key_exists($campo, $cabecera) && $anterior->getRawOriginal($campo) === null && $cabecera[$campo] === '') unset($cabecera[$campo]);
-        }
-        $gravedades = [];
-        foreach ($answers as $group) {
-            if (isset($group[134])) $gravedades[] = FormularioAccidente::valor($group[134]);
-        }
-        if ($gravedades) {
-            $cabecera['participantes_siniestro'] = count($gravedades);
-            $cabecera['fallecidos'] = count(array_filter($gravedades, fn ($v) => $v === 'Fallecido (murió de inmediato o en las 24 horas siguientes)'));
-            $cabecera['heridos'] = count(array_filter($gravedades, fn ($v) => in_array($v, ['Lesionado hospitalizado (al menos 24 horas)', 'Lesionado no hospitalizado (menos de 24 horas)'])));
-            $cabecera['ilesos'] = count(array_filter($gravedades, fn ($v) => $v === 'Ileso (no sufrió ningún traumatismo)'));
         }
         try {
             $resultado = $accidenteService->actualizarAccidente($accidenteId, $cabecera, $ediciones);
@@ -1668,10 +1635,11 @@ class AccidentesController extends Controller
             ['sumario_policial', 'Sumario Policial'],
             ['otro', 'Otro'],
             ['dependencia', 'Dependencia'],
-            ['fecha_accidente', 'Fecha del Accidente (YYYY-MM-DD)'],
+            ['fecha_accidente', 'Fecha del Accidente (YYYY-MM-DD HH:MM:SS)'],
             ['lugar', 'Lugar'],
             ['altura', 'Altura'],
             ['tipo_camino', 'Tipo Camino'],
+            ['area', 'Área (opcional): urbana, rural o se_desconoce'],
             ['localidad_id', 'ID de Localidad'],
             ['codigo_postal', 'Codigo Postal'],
             ['gps_latitud', 'GPS Latitud'],
@@ -1744,10 +1712,11 @@ class AccidentesController extends Controller
             'sumario_policial' => 'Sumario Policial',
             'otro' => 'Otro',
             'dependencia' => 'Dependencia',
-            'fecha_accidente' => 'Fecha del Accidente (YYYY-MM-DD)',
+            'fecha_accidente' => 'Fecha del Accidente (YYYY-MM-DD HH:MM:SS)',
             'lugar' => 'Lugar',
             'altura' => 'Altura',
             'tipo_camino' => 'Tipo Camino',
+            'area' => 'Área (opcional): urbana, rural o se_desconoce',
             'localidad_id' => 'ID de Localidad',
             'codigo_postal' => 'Codigo Postal',
             'gps_latitud' => 'GPS Latitud',
@@ -2102,8 +2071,8 @@ class AccidentesController extends Controller
      */
     private function downloadStaticPDF($filename)
     {
-        if (Storage::exists("archive/$filename")) {
-            $path = storage_path("app/archive/$filename");
+        $path = storage_path("app/archive/$filename");
+        if (is_file($path)) {
             return response()->file($path);
         } else {
             return response()->json(['error' => 'El archivo PDF no existe.'], 404);
